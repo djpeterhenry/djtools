@@ -33,6 +33,29 @@
   }
   label.tog input { margin: 0; }
   label.tog:has(input:checked) { color: var(--fg); border-color: var(--accent); }
+  #bar button {
+    background: var(--panel2); color: var(--fg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 9px; font-size: 14px; cursor: pointer;
+  }
+  #bar button:hover:not(:disabled) { border-color: var(--accent); }
+  #bar button:disabled { color: var(--dim); cursor: default; }
+  .bm { color: var(--accent); }
+  .rowbtns button.on { color: var(--accent); border-color: var(--accent); }
+  /* key coverage of the "mixed with" tag: a camelot grid, A (minor) over B (major) */
+  #keys { flex-basis: 100%; display: grid; grid-template-columns: auto repeat(12, 1fr) auto;
+          gap: 3px; align-items: stretch; }
+  #keys .kl { color: var(--dim); font-size: 12px; align-self: center; padding-right: 4px; }
+  .kc {
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 5px;
+    padding: 2px 4px; cursor: pointer; user-select: none; text-align: center; line-height: 1.15;
+  }
+  .kc:hover { border-color: var(--accent); }
+  .kc.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .kc .k { color: var(--dim); font-size: 11px; }
+  .kc .n { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kc .c { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .kc.gap .n { color: var(--danger); }
+  #keyClear { grid-row: span 2; }
   #count { color: var(--dim); margin-left: auto; white-space: nowrap; }
   .group { display: inline-flex; gap: 4px; align-items: center;
            padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
@@ -41,7 +64,7 @@
 
   table { border-collapse: collapse; width: 100%; }
   thead th {
-    position: sticky; top: 49px; background: var(--panel); z-index: 4;
+    position: sticky; top: var(--barh, 49px); background: var(--panel); z-index: 4;
     text-align: left; color: var(--dim); font-weight: 600; font-size: 12px;
     padding: 6px 10px; border-bottom: 1px solid var(--line); cursor: pointer;
     white-space: nowrap;
@@ -121,6 +144,15 @@
     <input id="years" class="w3" inputmode="decimal" value="1">
     <span class="lbl">yr</span>
   </div>
+  <div class="group" title="songs played near any song with this tag: at most N plays apart (1 = back to back) and M minutes apart; since = only plays in the last Y years (blank = all); at least K times. The list stays put while you tag; change a setting to recount.">
+    <span class="lbl">mixed with</span>
+    <select id="mixTag"><option value="">—</option></select>
+    <input id="mixApart" class="w3" inputmode="numeric" value="2"><span class="lbl">plays</span>
+    <input id="mixMinutes" class="w3" inputmode="decimal" value="10"><span class="lbl">min</span>
+    <span class="lbl">since</span><input id="mixYears" class="w3" inputmode="decimal" placeholder="all"><span class="lbl">yr</span>
+    <span class="lbl">≥</span><input id="mixMinN" class="w3" inputmode="numeric" value="1"><span class="lbl">×</span>
+    <button id="mixRefresh" disabled title="count again: songs tagged since drop out of the list, and count as tagged songs">↻</button>
+  </div>
   <select id="sort">
     <option value="name">sort: name</option>
     <option value="recency" selected>sort: recent</option>
@@ -128,9 +160,12 @@
     <option value="plays_recent">sort: recent plays</option>
     <option value="bpm">sort: bpm</option>
     <option value="camelot_num">sort: key</option>
+    <option value="mixes">sort: mixes</option>
     <option value="random">sort: random</option>
   </select>
+  <button id="nextMark" title="jump to the next bookmarked song in this list (set one with a row's ⚑)">⚑ next</button>
   <span id="count"></span>
+  <div id="keys" hidden title="per key: songs with the 'mixed with' tag (big), songs in the list (small). Click keys to list only those."></div>
 </div>
 
 <table>
@@ -139,6 +174,7 @@
     <th data-k="camelot_num">Key</th>
     <th data-k="plays" class="num" title="plays, all time">▶</th>
     <th data-k="plays_recent" class="num" title="plays in the window"><span id="yrsLbl">▶ 1y</span></th>
+    <th data-k="mixes" class="num" title="times mixed with the 'mixed with' songs">mix</th>
     <th data-k="name">Name</th>
     <th data-k="year" class="num">Year</th>
     <th>Tags</th>
@@ -151,7 +187,13 @@
 <script>
 const $ = s => document.querySelector(s);
 let SONGS = [], KNOWN_TAGS = [], CAMELOT = {}, view = [], AMBIG = new Set(), TOTAL = 0;
-let GENRE_TAGS = new Set();  // from the server (tags with the "genre" property)
+let BOOKMARK = "BOOKMARK";  // from the server
+let selId = null;    // the row the last bookmark jump landed on (highlighted)
+let renderMax = 600; // rows drawn; a jump past it draws enough to reach its row
+let GENRE_TAGS = new Set();
+// "mixed with": {id: {n, with: [[name, n], ...]}} from the server, or null when off.
+let MIX = null, mixSeq = 0;
+const KEY_SEL = new Set();  // camelot keys picked in the key grid ("8A"); empty = all  // from the server (tags with the "genre" property)
 // Songs carrying these are retired: never listed. (Distinct from the server's
 // HIDDEN_TAG_VALUES, which is about which tags the menus offer.)
 const RETIRED_TAGS = ["x", "x_rekordbox"];
@@ -232,9 +274,13 @@ function compute() {
   const needsGenre = $("#needsGenre").checked;
 
   TOTAL = SONGS.filter(s => !isRetired(s)).length;
+  let mixMinN = parseInt($("#mixMinN").value, 10); if (isNaN(mixMinN)) mixMinN = 1;
+  for (const s of SONGS) s.mixes = MIX && MIX[s.id] ? MIX[s.id].n : 0;
 
+  const keyCands = {};  // per camelot key: songs passing every filter but the key grid
   view = SONGS.filter(s => {
     if (isRetired(s)) return false;
+    if (MIX && (!s.mixes || s.mixes < mixMinN)) return false;
     for (const t of terms) if (!s.name.toLowerCase().includes(t)) return false;
     if (vocal && !s.vocal) return false;
     if (good && !s.good) return false;
@@ -248,8 +294,11 @@ function compute() {
       if (tagInvert ? has : !has) return false;
     }
     if (needsGenre && s.tags.some(t => GENRE_TAGS.has(t))) return false;
+    keyCands[s.camelot] = (keyCands[s.camelot] || 0) + 1;
+    if (KEY_SEL.size && !KEY_SEL.has(s.camelot)) return false;
     return true;
   });
+  renderKeys(keyCands);
 
   if (sortKey === "random") {
     for (let i = view.length - 1; i > 0; i--) {
@@ -263,7 +312,7 @@ function compute() {
       if (av !== bv) return sortDir * (av - bv);
       // Equal play counts read most recent first (and fully reverse when the
       // header toggles direction).
-      if (sortKey === "plays" || sortKey === "plays_recent") {
+      if (sortKey === "plays" || sortKey === "plays_recent" || sortKey === "mixes") {
         return sortDir * (a.recency - b.recency);
       }
       return 0;
@@ -299,15 +348,19 @@ function render() {
   $("#count").textContent = `${view.length} / ${TOTAL}`;
   $("#hint").style.display = view.length ? "none" : "block";
   if (!view.length) { $("#rows").innerHTML = ""; $("#hint").textContent = "no matches"; return; }
-  const MAX = 600;
+  const marks = view.filter(s => s.tags.includes(BOOKMARK)).length;
+  $("#nextMark").textContent = marks > 1 ? `⚑ next (${marks})` : "⚑ next";
+  $("#nextMark").disabled = !marks;
+  const MAX = renderMax;
   const shown = view.slice(0, MAX);
   $("#rows").innerHTML = shown.map(s => `
-    <tr data-id="${enc(s.id)}">
+    <tr data-id="${enc(s.id)}"${s.id === selId ? ' class="sel"' : ""}>
       <td class="num mono">${s.bpm||""}</td>
       <td class="mono cam">${s.camelot || s.key || ""}</td>
       <td class="num mono">${s.plays||""}</td>
       <td class="num mono">${s.plays_recent||""}</td>
-      <td class="name">${s.good?'<span class="g">★</span> ':''}${enc(s.name)}${
+      <td class="num mono"${MIX && MIX[s.id] ? ` title="${enc(mixTitle(MIX[s.id]))}"` : ""}>${s.mixes||""}</td>
+      <td class="name">${s.tags.includes(BOOKMARK)?'<span class="bm">⚑</span> ':''}${s.good?'<span class="g">★</span> ':''}${enc(s.name)}${
         AMBIG.has(s.id) ? `<span class="ext">${enc(s.ext)}</span>` : ""}</td>
       <td class="num mono">${s.year||""}</td>
       <td class="tags"><div class="chips">
@@ -315,6 +368,8 @@ function render() {
         <input class="addtag" placeholder="+ tag" data-id="${enc(s.id)}">
       </div></td>
       <td class="rowbtns" style="white-space:nowrap">
+        <button data-act="bookmark" data-id="${enc(s.id)}"${
+          s.tags.includes(BOOKMARK) ? ' class="on"' : ""} title="bookmark: a place to come back to (⚑ next in the top bar)">⚑</button>
         <button data-act="reveal" data-id="${enc(s.id)}" title="reveal sample in Finder">◎</button>
         <button data-act="copy" data-id="${enc(s.id)}" title="copy .alc for Ableton">⧉</button>
         <button data-act="play" data-id="${enc(s.id)}" title="play sample">▶</button>
@@ -322,7 +377,83 @@ function render() {
       </td>
     </tr>`).join("");
   if (view.length > MAX) $("#rows").insertAdjacentHTML("beforeend",
-    `<tr><td colspan="8" class="hint">…and ${view.length - MAX} more (narrow your search)</td></tr>`);
+    `<tr><td colspan="9" class="hint">…and ${view.length - MAX} more (narrow your search)</td></tr>`);
+}
+
+// The "mixed with" tag's songs per key, live (tagging a song updates it), and
+// how many songs in the list have each key: where the set is thin, and what
+// could fill it.
+function renderKeys(cands) {
+  const tag = $("#mixTag").value;
+  $("#keys").hidden = !tag;
+  if (!tag) return;
+  const have = {};
+  for (const s of SONGS)
+    if (!isRetired(s) && s.tags.includes(tag)) have[s.camelot] = (have[s.camelot] || 0) + 1;
+  const cell = k => {
+    const n = have[k] || 0;
+    return `<div class="kc${n ? "" : " gap"}${KEY_SEL.has(k) ? " on" : ""}" data-k="${k}">`
+      + `<div class="k">${k}</div><div class="n">${n}</div><div class="c">${cands[k] || 0}</div></div>`;
+  };
+  const nums = [...Array(12).keys()].map(i => i + 1);
+  const none = have[""] ? ` · ${have[""]} no key` : "";
+  $("#keys").innerHTML =
+    `<span class="kl">A</span>` + nums.map(n => cell(n + "A")).join("")
+    + `<button id="keyClear" ${KEY_SEL.size ? "" : "disabled"} title="all keys">all</button>`
+    + `<span class="kl">B</span>` + nums.map(n => cell(n + "B")).join("")
+    + `<span class="kl" style="grid-column: 1 / -1">${tag}: ${
+        Object.values(have).reduce((a, b) => a + b, 0)} songs in ${
+        Object.keys(have).filter(k => k).length} of 24 keys${none}</span>`;
+}
+
+$("#keys").addEventListener("click", e => {
+  if (e.target.closest("#keyClear")) { KEY_SEL.clear(); compute(); return; }
+  const c = e.target.closest(".kc"); if (!c) return;
+  const k = c.dataset.k;
+  // plain click: only this key (again: all); cmd/shift/ctrl-click: add or remove it
+  if (e.metaKey || e.shiftKey || e.ctrlKey) KEY_SEL.has(k) ? KEY_SEL.delete(k) : KEY_SEL.add(k);
+  else if (KEY_SEL.size === 1 && KEY_SEL.has(k)) KEY_SEL.clear();
+  else { KEY_SEL.clear(); KEY_SEL.add(k); }
+  compute();
+});
+
+// The table header sticks under the bar, whatever its height (the key grid
+// comes and goes, and the bar wraps on narrow windows).
+new ResizeObserver(() =>
+  document.documentElement.style.setProperty("--barh", $("#bar").offsetHeight + "px")
+).observe($("#bar"));
+
+function mixTitle(m) {
+  const more = m.n - m.with.reduce((a, w) => a + w[1], 0);
+  return "mixed with:\n" + m.with.map(([name, n]) => `${n}×  ${name}`).join("\n")
+    + (more > 0 ? `\n…and ${more} more` : "");
+}
+
+// Ask the server who was mixed with the chosen tag's songs. Songs tagged later
+// stay listed (the answer is kept) until a setting changes and it is asked again.
+async function loadMix() {
+  const tag = $("#mixTag").value, seq = ++mixSeq;
+  $("#mixRefresh").disabled = !tag;
+  if (!tag) {
+    MIX = null; KEY_SEL.clear();  // the grid is gone: no hidden key filter left behind
+    if (sortKey === "mixes") setSort("recency");
+    compute(); return;
+  }
+  const num = (sel, dflt) => { const v = parseFloat($(sel).value); return isNaN(v) ? dflt : v; };
+  try {
+    const d = await api("/api/mixed", {tag, apart: Math.max(1, Math.round(num("#mixApart", 2))),
+                                       minutes: num("#mixMinutes", 10), years: num("#mixYears", 0)});
+    if (seq !== mixSeq) return;  // a newer question went out meanwhile
+    MIX = d.mixed;
+    if (sortKey !== "mixes") setSort("mixes");
+    compute();
+  } catch (e) { alert("mixed with failed: " + e.message); }
+}
+
+function setSort(k) {
+  sortKey = k; sortDir = (k === "name") ? 1 : -1;
+  $("#sort").value = k;
+  document.querySelectorAll("thead th").forEach(h => h.classList.toggle("sorted", h.dataset.k === k));
 }
 
 function replaceSong(updated) {
@@ -344,6 +475,11 @@ $("#rows").addEventListener("click", async e => {
   const x = e.target.closest(".x");
   if (x) { doTag(x.dataset.id, x.dataset.tag, "remove"); return; }
   const btn = e.target.closest("button[data-act]");
+  if (btn && btn.dataset.act === "bookmark") {
+    const s = SONGS.find(s => s.id === btn.dataset.id);
+    if (s) doTag(s.id, BOOKMARK, s.tags.includes(BOOKMARK) ? "remove" : "add");
+    return;
+  }
   if (btn) {
     try {
       const res = await api("/api/" + btn.dataset.act, {id: btn.dataset.id});
@@ -353,6 +489,20 @@ $("#rows").addEventListener("click", async e => {
     catch (err) { alert(btn.dataset.act + " failed: " + err.message); }
   }
 });
+// Next bookmarked song after the one last jumped to, in the list as it is
+// sorted and filtered now (wrapping around to the first).
+$("#nextMark").addEventListener("click", () => {
+  const marked = [];
+  view.forEach((s, i) => { if (s.tags.includes(BOOKMARK)) marked.push(i); });
+  if (!marked.length) return;
+  const at = view.findIndex(s => s.id === selId);
+  const i = marked.find(i => i > at) ?? marked[0];
+  selId = view[i].id;
+  if (i >= renderMax) renderMax = i + 200;
+  render();
+  $(`#rows tr[data-id="${CSS.escape(selId)}"]`).scrollIntoView({block: "center"});
+});
+
 // ---- tag autocomplete ----
 // One popup shared by every row, repositioned under whichever .addtag has focus.
 // Keys: type to filter, ↑/↓ to pick, Tab to fill the input, Enter to add,
@@ -452,23 +602,30 @@ function refreshTagLists() {
   $("#tag").innerHTML = `<option value="">— tag —</option>` +
     KNOWN_TAGS.map(t => `<option value="${enc(t)}">${enc(t)}</option>`).join("");
   $("#tag").value = cur;
+  const mcur = $("#mixTag").value;
+  $("#mixTag").innerHTML = `<option value="">—</option>` +
+    KNOWN_TAGS.map(t => `<option value="${enc(t)}">${enc(t)}</option>`).join("");
+  $("#mixTag").value = mcur;
 }
 
 // header sort
 document.querySelectorAll("thead th[data-k]").forEach(th => th.addEventListener("click", () => {
   const k = th.dataset.k;
   if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = (k === "name") ? 1 : -1; }
-  $("#sort").value = ["name","recency","plays","plays_recent","bpm","camelot_num","random"].includes(k) ? k : "name";
+  $("#sort").value = ["name","recency","plays","plays_recent","bpm","camelot_num","mixes","random"].includes(k) ? k : "name";
   document.querySelectorAll("thead th").forEach(h => h.classList.toggle("sorted", h === th));
   compute();
 }));
-$("#sort").addEventListener("change", () => {
-  sortKey = $("#sort").value;
-  sortDir = (sortKey === "name") ? 1 : -1;
-  document.querySelectorAll("thead th").forEach(h =>
-    h.classList.toggle("sorted", h.dataset.k === sortKey));
-  compute();
-});
+$("#sort").addEventListener("change", () => { setSort($("#sort").value); compute(); });
+
+$("#mixTag").addEventListener("change", loadMix);
+$("#mixRefresh").addEventListener("click", loadMix);
+let mixTimer = null;  // typing "10" asks once, not for "1" and then "10"
+["#mixApart","#mixMinutes","#mixYears"].forEach(s => $(s).addEventListener("input", () => {
+  clearTimeout(mixTimer);
+  if ($("#mixTag").value) mixTimer = setTimeout(loadMix, 400);
+}));
+$("#mixMinN").addEventListener("input", compute);
 
 ["#search","#bpm","#bpmRange","#key","#years"].forEach(s => $(s).addEventListener("input", compute));
 $("#search").addEventListener("keydown", e => {
@@ -482,6 +639,7 @@ $("#search").addEventListener("keydown", e => {
 async function init() {
   const d = await (await fetch("/api/data")).json();
   SONGS = d.songs; KNOWN_TAGS = d.known_tags; CAMELOT = d.camelot_dict; GENRE_TAGS = new Set(d.genre_tags);
+  BOOKMARK = d.bookmark_tag || BOOKMARK;  // a server started before the field: the same name
   computeAmbiguous();
   refreshTagLists();
   $("#sort").value = sortKey;  // in case the browser restored a stale selection

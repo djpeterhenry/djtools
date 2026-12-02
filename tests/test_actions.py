@@ -488,3 +488,21 @@ def test_list_missing(write_db, db_dict, songs_dir, capsys):
     missing = _printed(capsys)
     assert "A - Old Favorite.alc" not in missing
     assert "B - New One.alc" in missing
+
+
+def test_mixed_with(write_db, capsys):
+    write_db(
+        {
+            "Seed.alc": make_record(tags=["GIG"], ts_list=[1000.0, 5000.0]),
+            "Often.alc": make_record(ts_list=[1060.0, 4940.0]),
+            "Once.alc": make_record(ts_list=[5060.0]),
+            "Never.alc": make_record(ts_list=[90000.0]),
+        }
+    )
+    actions.mixed_with("GIG")
+    out = [x for x in capsys.readouterr().out.splitlines() if not x.startswith("func:")]
+    assert out[0] == "1 songs tagged GIG; 2 songs mixed with them"
+    assert out[1].split() == ["2", "Often.alc"] and out[2].split() == ["1", "Once.alc"]
+    actions.mixed_with("GIG", min_mixes=2)
+    out = [x for x in capsys.readouterr().out.splitlines() if not x.startswith("func:")]
+    assert out[1:] == ["    2  Often.alc"]

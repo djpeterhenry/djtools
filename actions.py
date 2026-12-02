@@ -17,6 +17,7 @@ import discogs_client
 import ableton_aid as aa
 import demucs as demucs_py
 import export_rekordbox
+import mixes
 from db_types import DbDict, Record
 from tag import Tag
 
@@ -933,6 +934,31 @@ def print_plays_per_year(alc_filename: str) -> None:
         print(f"{year}: {year_counts[year]}")
 
 
+def mixed_with(
+    tag: str,
+    apart: int = mixes.DEFAULT_APART,
+    minutes: float = mixes.DEFAULT_MINUTES,
+    years: float = 0.0,
+    min_mixes: int = 1,
+    limit: int = 50,
+) -> None:
+    """List the songs mixed with any song tagged `tag`, most mixed first.
+
+    Mixed: played at most `apart` plays and `minutes` apart (see mixes.py),
+    counting only plays in the last `years` (0 = all)."""
+    db_dict = aa.read_db_file()
+    seeds = [f for f, r in db_dict.items() if aa.has_tag(r, tag)]
+    params = mixes.MixParams(apart, minutes, mixes.since_ts_for_years(years))
+    found = mixes.mixed_with(mixes.play_sequence(db_dict), seeds, params)
+    rows = sorted(
+        ((sum(c.values()), f) for f, c in found.items() if sum(c.values()) >= min_mixes),
+        key=lambda x: (-x[0], x[1]),
+    )
+    print(f"{len(seeds)} songs tagged {tag}; {len(rows)} songs mixed with them")
+    for n, f in rows[:limit] if limit > 0 else rows:
+        print(f"{n:5d}  {f}")
+
+
 if __name__ == "__main__":
     parser = argh.ArghParser()
     parser.add_commands(
@@ -972,6 +998,7 @@ if __name__ == "__main__":
             purge_incompatible_samples,
             relink_samples,
             print_plays_per_year,
+            mixed_with,
         ]
     )
     parser.dispatch()

@@ -56,6 +56,10 @@ class Tag(ListEnum):
     SKIP_BPM = "ALL BPM"
     GOOD_TAG = "GOOD"  # This one can be applied with "g" so order doesn't matter
     SS_TAG = "SS"  # left out of the rekordbox export; its own filter in the Tk browser
+    # A place to come back to: the web browser's row flag sets it and its
+    # "next bookmark" button jumps to the next song carrying it, in the list as
+    # sorted and filtered.  No other meaning (not exported, not in file names).
+    BOOKMARK = "BOOKMARK"
 
 
 PROPERTIES = ("genre", "mark", "playlist", "hidden")

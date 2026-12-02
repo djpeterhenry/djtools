@@ -15,6 +15,7 @@ def client(songs_dir, db_dict, monkeypatch):
     monkeypatch.setattr(song_server.state, "db_dict", db_dict)
     monkeypatch.setattr(song_server.state, "order", sorted(db_dict))
     monkeypatch.setattr(song_server.state, "last_backup", 0.0)
+    monkeypatch.setattr(song_server.state, "plays", song_server.mixes.play_sequence(db_dict))
     return TestClient(song_server.app)
 
 
@@ -54,6 +55,7 @@ def test_index_and_data(client):
     assert [s["id"] for s in data["songs"]] == sorted(song_server.state.db_dict)
     assert data["camelot_dict"]["Am"] == "8A"
     assert "DISCO" in data["genre_tags"] and "HIDE_GENRE" in data["genre_tags"]
+    assert data["bookmark_tag"] == "BOOKMARK" and "BOOKMARK" in data["known_tags"]
 
 
 def test_edit_tag(client, songs_dir):
@@ -75,6 +77,23 @@ def test_edit_tag(client, songs_dir):
 )
 def test_edit_tag_errors(client, body, status):
     assert client.post("/api/tag", json=body).status_code == status
+
+
+def test_mixed(client, db_dict, monkeypatch):
+    db_dict["Seed.alc"] = make_record(tags=["GIG"], ts_list=[1000.0, 5000.0])
+    db_dict["Often.alc"] = make_record(ts_list=[1060.0, 4940.0])
+    monkeypatch.setattr(song_server.state, "plays", song_server.mixes.play_sequence(db_dict))
+    data = client.post("/api/mixed", json={"tag": "GIG"}).json()
+    assert data["seeds"] == 1
+    assert data["mixed"]["Often.alc"] == {"n": 2, "with": [["Seed", 2]]}
+    assert "Seed.alc" not in data["mixed"]
+    assert client.post("/api/mixed", json={"tag": "GIG", "apart": 0}).status_code == 400
+    assert client.post("/api/mixed", json={"tag": "nobody"}).json() == {"seeds": 0, "mixed": {}}
+
+
+def test_touch_updates_the_play_sequence(client, fixed_now):
+    client.post("/api/touch", json={"id": "B - New One.alc"})
+    assert any(f == "B - New One.alc" and fixed_now in (a, b) for a, b, f in song_server.state.plays)
 
 
 def test_touch(client, fixed_now):

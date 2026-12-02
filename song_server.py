@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 import ableton_aid as aa
 import config
+import mixes
 from db_types import DbDict, Record
 from server_util import kill_existing_server
 from tag import HIDDEN_TAG_VALUES, MENU_TAGS, REKORDBOX_GENRE_TAGS, Tag
@@ -55,6 +56,7 @@ def play_days(record: Record) -> list[int]:
 class State:
     db_dict: DbDict = {}
     order: list[str] = []  # filenames, in a stable base order (alpha)
+    plays: list[mixes.Play] = []  # mixes.play_sequence, kept up to date
     last_backup = 0.0
 
 
@@ -132,6 +134,7 @@ def get_data() -> dict[str, Any]:
         "songs": [song_view(f) for f in state.order],
         "known_tags": known_tags(),
         "genre_tags": REKORDBOX_GENRE_TAGS,
+        "bookmark_tag": Tag.BOOKMARK.value,
         "camelot_dict": aa.camelot_dict,
     }
 
@@ -158,6 +161,37 @@ def edit_tag(edit: TagEdit) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="bad action")
     save_db()
     return song_view(edit.id)
+
+
+class MixQuery(BaseModel):
+    tag: str
+    apart: int = mixes.DEFAULT_APART
+    minutes: float = mixes.DEFAULT_MINUTES
+    years: float = 0.0  # only plays in the last this many years (0 = all)
+
+
+# Partners named per song in the reply (the hover text), most mixed first.
+MIX_PARTNERS_SHOWN = 4
+
+
+@app.post("/api/mixed")
+def mixed(q: MixQuery) -> dict[str, Any]:
+    """The songs mixed with any song tagged q.tag: per song, how many times, and with which."""
+    if q.apart < 1 or q.minutes <= 0:
+        raise HTTPException(status_code=400, detail="apart must be 1 or more, minutes more than 0")
+    seeds = [f for f, r in state.db_dict.items() if aa.has_tag(r, q.tag)]
+    params = mixes.MixParams(q.apart, q.minutes, mixes.since_ts_for_years(q.years))
+    found = mixes.mixed_with(state.plays, seeds, params)
+    return {
+        "seeds": len(seeds),
+        "mixed": {
+            f: {
+                "n": sum(c.values()),
+                "with": [[os.path.splitext(s)[0], n] for s, n in c.most_common(MIX_PARTNERS_SHOWN)],
+            }
+            for f, c in found.items()
+        },
+    }
 
 
 class SongRef(BaseModel):
@@ -207,6 +241,7 @@ def touch(ref: SongRef) -> dict[str, Any]:
     if record is None:
         raise HTTPException(status_code=404, detail="unknown song")
     aa.add_ts(record, time.time())
+    state.plays = mixes.play_sequence(state.db_dict)
     save_db()
     return song_view(ref.id)
 
@@ -222,6 +257,7 @@ def load(directory: str | None) -> None:
     state.db_dict = aa.read_db_file()
     valid = aa.get_valid_alc_files(state.db_dict)
     state.order = valid
+    state.plays = mixes.play_sequence(state.db_dict)
     print("Loaded %d songs (%d valid alc) from %s" % (
         len(state.db_dict), len(valid), os.getcwd()))
 
