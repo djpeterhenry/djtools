@@ -40,9 +40,39 @@ Release-date lookup needs a [discogs token](https://www.discogs.com/settings/dev
 in `$DISCOGS_TOKEN` or `~/.config/djtools/discogs_token`.
 
 External programs used by some commands: `ffmpeg`/`ffprobe` (sample export,
-`silence.py`, the lyrics tools), [`keyfinder-cli`](https://github.com/EvanPurkhiser/keyfinder-cli)
-(`add-keys`) and `demucs`. The tools are written for macOS (`open`, `osascript`,
-`lsof`, rekordbox's database location).
+`silence.py`, the lyrics tools), `keyfinder-cli` (`add-keys`, see below) and
+`demucs`. The tools are written for macOS (`open`, `osascript`, `lsof`,
+rekordbox's database location).
+
+### Building keyfinder-cli
+
+`add-keys` runs `keyfinder-cli` from the `PATH`. It is built from source, from
+two forks: [libkeyfinder](https://github.com/djpeterhenry/libkeyfinder) (the
+library, unchanged from mixxxdj's) and
+[keyfinder-cli](https://github.com/djpeterhenry/keyfinder-cli), branch
+`peter-fixes` (its Makefile finds Homebrew's headers and libraries and sets an
+rpath to `/usr/local/lib`). Both install into `/usr/local`:
+
+```sh
+brew install cmake ffmpeg fftw
+git clone https://github.com/djpeterhenry/libkeyfinder ~/github/libkeyfinder
+cd ~/github/libkeyfinder
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr/local -DBUILD_TESTING=OFF
+cmake --build build
+sudo cmake --install build
+
+git clone -b peter-fixes https://github.com/djpeterhenry/keyfinder-cli ~/github/keyfinder-cli
+cd ~/github/keyfinder-cli
+make
+sudo make install
+```
+
+`keyfinder-cli` links against Homebrew's ffmpeg libraries by version
+(`libavcodec.61` and so on), so a `brew upgrade` that moves ffmpeg to a new
+major version breaks it: rebuild it then (`make clean && make && sudo make
+install`). `test_get_key_from_keyfinder_cli_real` in `tests/test_records.py`
+runs the installed tool on a generated A minor chord and catches this; it is
+skipped when `keyfinder-cli` or `ffmpeg` isn't installed.
 
 ## Getting started
 
@@ -94,7 +124,7 @@ hidden_tags = ["-ab", "(venue)"]   # tags the browsers leave out of their tag me
 DISCO = ["genre", "mark", "playlist"]
 TECH_HOUSE = ["genre", "mark", "playlist"]
 GOOD = ["mark", "playlist"]
-DAY_VENUE = ["mark", "playlist"]
+DAY_VENUE = ["mark", "playlist", "gig"]
 DRUM_LOOPS = ["playlist"]
 vocal = ["mark"]
 x = ["hidden"]
@@ -110,6 +140,7 @@ Each known tag has any of these properties:
 | `genre` | the song's genre: the Tk genre column, the "needs genre" filters, the genre color on the web |
 | `mark` | marked in the rekordbox file name, e.g. `Song [#disco]` |
 | `playlist` | exported as a rekordbox playlist |
+| `gig` | exported as a rekordbox playlist in the "Gig" folder, sorted by Camelot number (8A and 8B together) and then by BPM |
 | `hidden` | left out of the web browser's tag menus |
 
 The table's order is the order of the marks, the playlists and the tag menus.

@@ -16,7 +16,7 @@ from typing import Any
 import ableton_aid as aa
 import config
 from db_types import ClipInfo, DbDict, Record
-from tag import REKORDBOX_FILENAME_TAGS, REKORDBOX_PLAYLIST_TAGS
+from tag import REKORDBOX_FILENAME_TAGS, REKORDBOX_GIG_TAGS, REKORDBOX_PLAYLIST_TAGS
 
 # An ffprobe audio stream, plus the container's format_name
 Stream = dict[str, Any]
@@ -617,6 +617,18 @@ def get_filtered_files(
     return matching_files
 
 
+def sort_by_key_then_bpm(db_dict: DbDict, files: Iterable[str]) -> list[str]:
+    """By Camelot number (8A and 8B together, 1 to 12), then by BPM; songs
+    without a key last.  Ties keep their order."""
+
+    def sort_key(f: str) -> tuple[int, float]:
+        record = db_dict[f]
+        cam_num = aa.get_camelot_num(record.get("key"))
+        return (cam_num if cam_num is not None else 13, record.get("bpm") or 0)
+
+    return sorted(files, key=sort_key)
+
+
 def matches_active_window(record: Record, min_days: float, max_days: float) -> bool:
     # True if last edit/play is older than min_days but within max_days.
     # min_days=365, max_days=365*5 reproduces the "o1 and a5" filename tags.
@@ -1133,6 +1145,13 @@ def export_rekordbox_xml(rekordbox_filename: str) -> None:
         for tag in REKORDBOX_PLAYLIST_TAGS:
             add_playlist_for_tag(parent, tag)
 
+    def add_gigs(parent: ET.Element) -> None:
+        for tag in REKORDBOX_GIG_TAGS:
+            matching_files = get_filtered_files(db_dict=db_dict, files=files_with_id, tags=[tag])
+            adder.add_playlist_for_files(
+                parent, tag.lower(), sort_by_key_then_bpm(db_dict, matching_files)
+            )
+
     list_name_to_file = sorted(aa.get_list_name_to_file(aa.LISTS_FOLDER).items())
 
     def add_lists(parent: ET.Element) -> None:
@@ -1146,6 +1165,11 @@ def export_rekordbox_xml(rekordbox_filename: str) -> None:
     # All is in a folder because if it's higher level, the order gets messed up later relative to other folders
     et_all_folder = add_folder(et_version_node, "All")
     add_all(et_all_folder)
+
+    # Gig: only with a tag that has the gig property
+    if REKORDBOX_GIG_TAGS:
+        et_gig_folder = add_folder(et_version_node, "Gig")
+        add_gigs(et_gig_folder)
 
     et_top_folder = add_folder(et_version_node, "Top")
     add_top(et_top_folder)

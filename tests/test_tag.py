@@ -26,6 +26,7 @@ def test_default_table(configured):
     genres = t.REKORDBOX_GENRE_TAGS
     assert genres[0] == "JAZZ" and genres[-1] == "HIDE_GENRE" and len(genres) == 14
     assert t.REKORDBOX_PLAYLIST_TAGS == genres + ["GOOD"]
+    assert t.REKORDBOX_GIG_TAGS == []
     assert t.REKORDBOX_FILENAME_TAGS == genres + ["GOOD", "vocal", "lyrics", "no_lyrics"]
     assert t.HIDDEN_TAG_VALUES == {"HIDE_GENRE", "x", "x_rekordbox", "ALL KEYS", "ALL BPM"}
     assert t.MENU_TAGS[: len(genres)] == genres
@@ -40,7 +41,9 @@ def test_each_property_on_its_own(configured):
         "vocal": ["mark"],
         "old": ["hidden"],
         "ONLY_A_GENRE": ["genre"],
+        "NIGHT_VENUE": ["gig"],
     })
+    assert t.REKORDBOX_GIG_TAGS == ["NIGHT_VENUE"]
     assert t.REKORDBOX_GENRE_TAGS == ["TECHNO", "ONLY_A_GENRE", "HIDE_GENRE"]  # HIDE_GENRE: always a genre
     assert t.REKORDBOX_FILENAME_TAGS == ["DAY_VENUE", "vocal"]
     assert t.REKORDBOX_PLAYLIST_TAGS == ["TECHNO", "DAY_VENUE", "LOOPS"]

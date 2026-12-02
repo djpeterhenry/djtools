@@ -447,6 +447,21 @@ def test_get_filtered_files_without_key(db_dict):
     assert er.get_filtered_files(db_dict, ["E - No Key.alc"], cam_num_list=[8]) == []
 
 
+def test_sort_by_key_then_bpm():
+    db = {
+        "9B 120": make_record(bpm=120, key="9B"),
+        "8B 126": make_record(bpm=126, key="8B"),
+        "no key": make_record(bpm=100, key=None),
+        "8A 122": make_record(bpm=122, key="8A"),
+        "12A 90": make_record(bpm=90, key="12A"),
+        "1A 130": make_record(bpm=130, key="1A"),
+        "8A 126": make_record(bpm=126, key="Am"),  # Am is 8A
+    }
+    assert er.sort_by_key_then_bpm(db, db) == [
+        "1A 130", "8A 122", "8B 126", "8A 126", "9B 120", "12A 90", "no key"
+    ]
+
+
 def test_matches_active_window(fixed_now):
     assert er.matches_active_window({"alc_ts": fixed_now - 500 * DAY}, 365, 3650)
     assert not er.matches_active_window({"alc_ts": fixed_now - 100 * DAY}, 365, 3650)
@@ -591,6 +606,33 @@ def test_export_without_lists_folder_has_no_lists_folder(export_env, monkeypatch
     er.export_rekordbox_xml(str(out))
     assert "Lists" not in folders(out)
     assert {"Top", "Tag", "BPM Filter"} <= folders(out)
+
+
+def test_export_gig_playlists(export_env, monkeypatch):
+    def gigs(path):
+        root = ET.parse(path).getroot()
+        folder = next((n for n in root.iter("NODE") if n.get("Type") == "0" and n.get("Name") == "Gig"), None)
+        if folder is None:
+            return None
+        tracks = {t.get("TrackID"): t.get("Artist") for t in root.find("COLLECTION").findall("TRACK")}
+        return {
+            n.get("Name"): "".join(tracks[t.get("Key")] for t in n.findall("TRACK"))
+            for n in folder.findall("NODE")
+        }
+
+    out = export_env / "rekordbox.xml"
+    er.export_rekordbox_xml(str(out))
+    assert gigs(out) is None  # no gig tags, no folder
+
+    db = aa.read_db_file()
+    for f in ["A - Old Favorite.alc", "B - New One.alc", "C - Vocal.alc", "D - Set.als"]:
+        db[f]["tags"] = db[f].get("tags", []) + ["DAY_VENUE"]
+    db["B - New One.alc"]["tags"].append("NIGHT_VENUE")
+    aa.write_db_file(db)
+    monkeypatch.setattr(er, "REKORDBOX_GIG_TAGS", ["DAY_VENUE", "NIGHT_VENUE"])
+    er.export_rekordbox_xml(str(out))
+    # A 8A 122, B Db=3B 126, C F#m=11A 90, D 11B 128
+    assert gigs(out) == {"day_venue": "BACD", "night_venue": "B"}
 
 
 def test_export_rekordbox_xml_golden(export_env):

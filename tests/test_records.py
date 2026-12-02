@@ -1,4 +1,5 @@
 import datetime
+import shutil
 
 import pytest
 
@@ -192,6 +193,25 @@ def test_get_key_from_keyfinder_cli_other_failure(monkeypatch):
     monkeypatch.setattr(subprocess, "check_output", fail)
     with pytest.raises(subprocess.CalledProcessError):
         aa.get_key_from_keyfinder_cli("s.mp3")
+
+
+@pytest.mark.skipif(
+    not (shutil.which("keyfinder-cli") and shutil.which("ffmpeg")),
+    reason="keyfinder-cli or ffmpeg not installed",
+)
+@pytest.mark.parametrize("name", ["am.wav", "am.flac"])
+def test_get_key_from_keyfinder_cli_real(tmp_path, name):
+    """The real keyfinder-cli finds A minor in an A minor chord (A2 A3 C4 E4)."""
+    import subprocess
+
+    chord = "+".join(f"0.2*sin(2*PI*{f}*t)" for f in (110, 220, 261.63, 329.63))
+    sample = tmp_path / name
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc={chord}", "-t", "8", "-ar", "44100", str(sample)],
+        check=True,
+        timeout=60,
+    )
+    assert aa.get_key_from_keyfinder_cli(str(sample)) == "Am"
 
 
 def test_get_discogs_token(tmp_path, monkeypatch):

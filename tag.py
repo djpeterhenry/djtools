@@ -15,6 +15,8 @@ Properties:
               "needs genre" filters, colored as a genre on the web
     mark      marked in the rekordbox file name, e.g. "Song [#disco]"
     playlist  exported as a rekordbox playlist (in the "Tag" folder)
+    gig       exported as a rekordbox playlist in the "Gig" folder, sorted by
+              Camelot number (A and B together, 1 to 12) and then by BPM
     hidden    left out of the web browser's tag menus (the Tk browser lists
               every tag, since its menu is also how tags are picked and
               added); the hidden_tags setting hides by pattern in both
@@ -62,7 +64,7 @@ class Tag(ListEnum):
     BOOKMARK = "BOOKMARK"
 
 
-PROPERTIES = ("genre", "mark", "playlist", "hidden")
+PROPERTIES = ("genre", "mark", "playlist", "gig", "hidden")
 
 _GENRE = ["genre", "mark", "playlist"]
 
@@ -124,6 +126,9 @@ REKORDBOX_FILENAME_TAGS: list[str] = with_property("mark")
 
 # Exported as rekordbox playlists, in this order.
 REKORDBOX_PLAYLIST_TAGS: list[str] = with_property("playlist")
+
+# Exported as rekordbox playlists in the "Gig" folder, sorted by key then BPM.
+REKORDBOX_GIG_TAGS: list[str] = with_property("gig")
 
 # Kept out of the web ui's tag menus (both the filter dropdown and the "+ tag"
 # autocomplete). Records keep them and the rekordbox export still reads them --
