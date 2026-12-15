@@ -1097,9 +1097,10 @@ def export_rekordbox_xml(rekordbox_filename: str) -> None:
             )
 
     files_with_id_set = set(files_with_id)
+    matcher = aa.SongMatcher(db_dict)
 
     def get_matching_files_from_list(list_file: str) -> list[str]:
-        l = aa.get_list_from_file(list_file, db_dict)
+        l = aa.get_list_from_file(list_file, db_dict, matcher)
         return [f for _, f in l if f is not None and f in files_with_id_set]
 
     # all

@@ -62,8 +62,9 @@ class ListsSelector:
         if not self.song_list:
             return None
         # Songs not in the db stay as their raw line
+        matcher = aa.SongMatcher(db_dict)
         result = []
         for s in self.song_list:
-            _, filename = aa.get_song_in_db(s, db_dict)
+            filename = matcher.match(s)
             result.append(filename or s)
         return result

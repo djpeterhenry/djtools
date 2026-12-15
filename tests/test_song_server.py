@@ -56,6 +56,7 @@ def test_index_and_data(client):
     assert data["camelot_dict"]["Am"] == "8A"
     assert "DISCO" in data["genre_tags"] and "HIDE_GENRE" in data["genre_tags"]
     assert data["bookmark_tag"] == "BOOKMARK" and "BOOKMARK" in data["known_tags"]
+    assert data["good_tag"] == "GOOD"
 
 
 def test_edit_tag(client, songs_dir):
@@ -89,6 +90,28 @@ def test_mixed(client, db_dict, monkeypatch):
     assert "Seed.alc" not in data["mixed"]
     assert client.post("/api/mixed", json={"tag": "GIG", "apart": 0}).status_code == 400
     assert client.post("/api/mixed", json={"tag": "nobody"}).json() == {"seeds": 0, "mixed": {}}
+
+
+def test_lists(client, tmp_path, monkeypatch):
+    folder = tmp_path / "lists"
+    folder.mkdir()
+    (folder / "b set.txt").write_text(
+        "A - Old Favorite\nNobody - Unknown\n\n[01:02] B - New One\nA - Old Favorite\n", encoding="utf-8"
+    )
+    (folder / "A Set.txt").write_text("B - New One\n", encoding="utf-8")
+    (folder / "notes.md").write_text("not a list\n")
+    monkeypatch.setattr(aa, "LISTS_FOLDER", str(folder))
+    assert client.get("/api/lists").json() == {"lists": ["A Set", "b set"]}
+    assert client.post("/api/list", json={"name": "b set"}).json() == {
+        "ids": ["A - Old Favorite.alc", "B - New One.alc", "A - Old Favorite.alc"],
+        "missing": ["Nobody - Unknown"],
+    }
+    assert client.post("/api/list", json={"name": "nope"}).status_code == 404
+
+
+def test_lists_without_folder(client, monkeypatch):
+    monkeypatch.setattr(aa, "LISTS_FOLDER", None)
+    assert client.get("/api/lists").json() == {"lists": []}
 
 
 def test_touch_updates_the_play_sequence(client, fixed_now):
@@ -169,3 +192,29 @@ def test_load(songs_dir, db_dict, monkeypatch):
 def test_load_without_db(tmp_path):
     with pytest.raises(SystemExit):
         song_server.load(str(tmp_path))
+
+
+def test_good_mixes(client, tmp_path, monkeypatch):
+    import json
+
+    path = tmp_path / "good.jsonl"
+    monkeypatch.setattr(song_server.good_mixes, "DEFAULT_PATH", str(path))
+    assert client.get("/api/good_mixes").json()["mixes"] == []
+
+    def mix(id, epoch, *songs):
+        return json.dumps({"id": id, "at": "", "epoch": epoch, "songs": [
+            {"artist": a, "title": t, "position": 10.0, "level": lvl} for a, t, lvl in songs]})
+
+    path.write_text("\n".join([
+        mix("gm-1", 100, ("A", "Old Favorite", 0.0), ("B", "New One", 1.0)),
+        mix("gm-2", 200, ("B", "New One", 1.0), ("A", "Old Favorite", 1.0)),
+        mix("gm-3", 300, ("A", "Old Favorite", 1.0), ("Nobody", "Not Here", 1.0)),
+    ]) + "\n")
+    d = client.get("/api/good_mixes").json()
+    assert [m["id"] for m in d["mixes"]] == ["gm-3", "gm-2", "gm-1"]
+    first = d["mixes"][2]
+    assert first["times"] == 2
+    assert first["songs"][0] == {"id": "A - Old Favorite.alc", "name": "A - Old Favorite", "bpm": 122,
+                                 "camelot": "8A", "position": 10.0, "faded": True}
+    unknown = d["mixes"][0]["songs"][1]
+    assert unknown["id"] is None and unknown["name"] == "Nobody - Not Here"

@@ -7,7 +7,7 @@ import pprint
 import re
 import shutil
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, cast
 from urllib.parse import quote_plus
 
@@ -17,6 +17,7 @@ import discogs_client
 import ableton_aid as aa
 import demucs as demucs_py
 import export_rekordbox
+import good_mixes
 import mixes
 from db_types import DbDict, Record
 from tag import Tag
@@ -361,11 +362,85 @@ def test_lists() -> None:
     """Test reading track lists from the lists folder."""
     db_dict = aa.read_db_file()
     name_to_file = aa.get_list_name_to_file(aa.LISTS_FOLDER)
+    matcher = aa.SongMatcher(db_dict)
     for name, list_file in sorted(name_to_file.items()):
         print("---", name)
-        for display, f in aa.get_list_from_file(list_file, db_dict):
+        for display, f in aa.get_list_from_file(list_file, db_dict, matcher):
             if f is None:
                 print(display)
+
+
+def fix_lists(*name_filter: str, cutoff: float = 0.6) -> None:
+    """Point unmatched list lines at a song in the database, picked by hand.
+
+    For each list line that matches no song (see test-lists), shows the closest
+    song names: a number replaces the line with that name, Enter skips it, q
+    stops. An answer is remembered for the same line in later lists. A
+    [01:56:19] time prefix is kept. Given words, only lists whose name contains
+    each of them (any case) are gone through. Run it from the songs folder."""
+    db_dict = aa.read_db_file()
+    matcher = aa.SongMatcher(db_dict)
+    # only songs whose file is still there (a missing one waits for transfer-missing),
+    # by the name a list would use: without copy markers when that finds the file
+    file_by_name: dict[str, str] = {}
+    for f in db_dict:
+        if aa.is_ableton_file(f) and os.path.isfile(f):
+            file_by_name.setdefault(matcher.list_name(f), f)
+    names = sorted(file_by_name, key=str.lower)
+    name_to_file = aa.get_list_name_to_file(aa.LISTS_FOLDER)
+    p_timestamp = aa.TIMESTAMP_PREFIX
+    decided: dict[str, str | None] = {}  # unmatched song -> new name, None for skip
+    changed_lines = 0
+    changed_lists = 0
+    left: set[str] = set()
+    stop = False
+    for list_name, list_file in sorted(name_to_file.items()):
+        if stop:
+            break
+        if not all(w.lower() in list_name.lower() for w in name_filter):
+            continue
+        # newline="": a list's own line endings (some are CRLF) are kept as they are
+        with open(list_file, encoding="utf-8", newline="") as f:
+            lines = f.read().split("\n")
+        changed = False
+        for i, line in enumerate(lines):
+            prefix, song = "", line.strip()
+            ending = "\r" if line.endswith("\r") else ""
+            m = p_timestamp.match(song)
+            if m:
+                prefix, song = m.groups()
+            if not song or matcher.match(song) is not None:
+                continue
+            if song not in decided:
+                close = difflib.get_close_matches(song, names, n=10, cutoff=cutoff)
+                if not close:
+                    decided[song] = None
+                else:
+                    print(f"\n{list_name}: {song}")
+                    for index, other in enumerate(close):
+                        f = os.path.splitext(file_by_name[other])[0]
+                        print(f"  {index}: {other}" + (f"  (file: {f})" if f != other else ""))
+                    while True:
+                        answer = input("Choice (Enter skip, q stop): ").strip().lower()
+                        if answer in ("", "q") or (answer.isdigit() and int(answer) < len(close)):
+                            break
+                    if answer == "q":
+                        stop = True
+                        break
+                    decided[song] = close[int(answer)] if answer else None
+            new = decided[song]
+            if new is None:
+                left.add(song)
+                continue
+            lines[i] = prefix + new + ending
+            changed = True
+            changed_lines += 1
+            print(f"{list_name}: {song} -> {new}")
+        if changed:
+            with open(list_file, "w", encoding="utf-8", newline="") as f:
+                f.write("\n".join(lines))
+            changed_lists += 1
+    print(f"\nChanged {changed_lines} lines in {changed_lists} lists; {len(left)} songs left unmatched.")
 
 
 def cue_to_tracklist(cue_filename: str, tracklist_filename: str) -> None:
@@ -959,6 +1034,34 @@ def mixed_with(
         print(f"{n:5d}  {f}")
 
 
+def good_mixes_list(song: str = "", path: str = good_mixes.DEFAULT_PATH, limit: int = 50) -> None:
+    """List the good mixes marked live in reforce (its "♥ Good mix" button), newest first.
+
+    `song`: only mixes with a song whose name contains this (any case); then the
+    songs marked a good mix with it are counted at the end too. Songs not in the
+    db are shown with a "?"."""
+    db_dict = aa.read_db_file()
+    good = good_mixes.match_songs(good_mixes.read_good_mixes(path), db_dict)
+    needle = song.lower()
+    if song:
+        good = [m for m in good if any(needle in s.label().lower() for s in m.songs)]
+    print(f"{len(good)} good mixes{' with ' + song if song else ''} ({path})")
+    shown = list(reversed(good))
+    for m in shown[:limit] if limit > 0 else shown:
+        print(f"{m.at}  " + "  ->  ".join(s.label() + ("" if s.filename else " ?") for s in m.songs))
+    if song:
+        partners: Counter[str] = Counter()
+        for m in good:
+            names = set(m.filenames())
+            hits = {f for f in names if needle in os.path.splitext(f)[0].lower()}
+            for f in names - hits:
+                partners[f] += 1
+        if partners:
+            print("\ngood with:")
+            for f, n in partners.most_common():
+                print(f"{n:5d}  {os.path.splitext(f)[0]}")
+
+
 if __name__ == "__main__":
     parser = argh.ArghParser()
     parser.add_commands(
@@ -983,6 +1086,7 @@ if __name__ == "__main__":
             print_audioclips,
             rekordbox_xml,
             test_lists,
+            fix_lists,
             cue_to_tracklist,
             generate_lists,
             release_dates_discogs,
@@ -999,6 +1103,7 @@ if __name__ == "__main__":
             relink_samples,
             print_plays_per_year,
             mixed_with,
+            good_mixes_list,
         ]
     )
     parser.dispatch()

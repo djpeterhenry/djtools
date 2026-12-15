@@ -226,3 +226,85 @@ def test_list_helpers_without_a_lists_folder(tmp_path, db_dict):
     assert aa.get_list_name_to_file(None) == {}
     assert aa.get_list_name_to_file(str(tmp_path / "missing")) == {}
     assert aa.get_list_from_file(str(tmp_path / "missing.txt"), db_dict) == []
+
+
+# ------------------------------------------------------ list line matching
+
+
+@pytest.mark.parametrize(
+    "name, clean",
+    [
+        ("A - B (Remix) 2", "A - B (Remix)"),
+        ("A - B (2)", "A - B"),
+        ("A - B (Acapella) (3)", "A - B (Acapella)"),
+        ("A - B (Acapella) v4", "A - B (Acapella)"),
+        ("A - B (Frankeepella) (als) 2", "A - B (Frankeepella)"),
+        ("A - B (Mash Up) (Freeze)", "A - B (Mash Up)"),
+        ("A - B (rekordbox)", "A - B"),
+        # a bare number not after ")" is the title's
+        ("The Secret Handshake - Summer of 98", "The Secret Handshake - Summer of 98"),
+        ("Squarepusher - Star Time 2", "Squarepusher - Star Time 2"),
+        ("Mango & Shoreliners - Handelskai Part 2", "Mango & Shoreliners - Handelskai Part 2"),
+    ],
+)
+def test_strip_copy_suffix(name, clean):
+    assert aa.strip_copy_suffix(name) == clean
+
+
+def _matcher(db, aliases=None):
+    return aa.SongMatcher(db, aliases or {})
+
+
+def test_matcher_copy_suffix():
+    m = _matcher({"A - B (Remix) 2.als": {}, "C - D (2).alc": {}})
+    assert m.match("A - B (Remix)") == "A - B (Remix) 2.als"
+    assert m.match("C - D") == "C - D (2).alc"
+    assert m.match("A - B (Remix) 2") == "A - B (Remix) 2.als"  # its own name still works
+    assert m.match("A - B") is None
+
+
+def test_matcher_exact_name_wins():
+    m = _matcher({"A - B.als": {}, "A - B 2.als": {}, "A - B (2).als": {}})
+    assert m.match("A - B") == "A - B.als"
+
+
+def test_matcher_two_copies_pick_neither():
+    m = _matcher({"A - B (Remix) 2.als": {}, "A - B (Remix) (3).alc": {}})
+    assert m.match("A - B (Remix)") is None
+
+
+def test_matcher_main_line_never_gets_a_vocal_copy():
+    vocal = {"tags": ["vocal"]}
+    m = _matcher({"A - Someone (rekordbox).als": vocal, "B - Water (Frankeepella) (als) 2.als": vocal})
+    assert m.match("A - Someone") is None  # tagged vocal, the line doesn't say vocal
+    assert m.match("B - Water (Frankeepella)") == "B - Water (Frankeepella) (als) 2.als"
+    # an acapella's own name only ever matches the acapella
+    m = _matcher({"C - Song (Original Mix).alc": {}, "C - Song (Acapella) 2.als": vocal})
+    assert m.match("C - Song (Original Mix)") == "C - Song (Original Mix).alc"
+    assert m.match("C - Song (Acapella)") == "C - Song (Acapella) 2.als"
+
+
+def test_matcher_aliases(songs_dir):
+    (songs_dir / aa.LIST_ALIASES).write_text(
+        "# list line => song name\nJ - Bass (Remix) => J - Bass (Remix CD)  # the CD rip\nnot an alias\n",
+        encoding="utf-8",
+    )
+    m = aa.SongMatcher({"J - Bass (Remix CD).alc": {}})
+    assert m.aliases == {"J - Bass (Remix)": "J - Bass (Remix CD)"}
+    assert m.match("J - Bass (Remix)") == "J - Bass (Remix CD).alc"
+
+
+def test_matcher_list_name():
+    m = _matcher({"A - B (Remix) 2.als": {}, "C - D.als": {}, "C - D 2.als": {}, "E - F (2).als": {}, "E - F (3).als": {}})
+    assert m.list_name("A - B (Remix) 2.als") == "A - B (Remix)"
+    assert m.list_name("C - D.als") == "C - D"
+    assert m.list_name("E - F (2).als") == "E - F (2)"  # the clean name would find neither copy
+
+
+def test_get_list_from_file_copy_suffix(tmp_path):
+    list_file = tmp_path / "list.txt"
+    list_file.write_text("[01:56:19] A - B (Remix)\nNot Here\n", encoding="utf-8")
+    assert aa.get_list_from_file(str(list_file), {"A - B (Remix) 2.als": {}}) == [
+        ("A - B (Remix)", "A - B (Remix) 2.als"),
+        ("Not Here", None),
+    ]

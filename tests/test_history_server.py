@@ -20,7 +20,9 @@ import history_server as hs
         ("Neon Lights (DJ Tool Mix)   [#progressive]", ("Neon Lights (DJ Tool Mix)", False, "")),
         ("Sunset (The Original)   [#afro]", ("Sunset (The Original)", False, "")),
         ("Lost Signal fixed   [#acid]", ("Lost Signal", False, "")),
-        ("Warehouse Dub 2   [#disco]", ("Warehouse Dub", False, "")),
+        ("Warehouse Dub 2   [#disco]", ("Warehouse Dub 2", False, "")),  # a bare number is the title's
+        ("Warehouse Dub (Remix) 2   [#disco]", ("Warehouse Dub (Remix)", False, "")),
+        ("Need Your Love (Acapella) (3)   [#vocal]", ("Need Your Love (Acapella)", True, "Need Your Love (Vocal)")),
         ("Tay Do 22   [#good]", ("Tay Do 22", False, "")),
         ("Night Drive (Dub Mix) (als)   [#good]", ("Night Drive (Dub Mix)", False, "")),
         ("Deep Blue (Acapella) (als) 2   [#vocal]", ("Deep Blue (Acapella)", True, "Deep Blue (Vocal)")),

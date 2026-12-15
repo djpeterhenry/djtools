@@ -41,6 +41,7 @@
   #bar button:disabled { color: var(--dim); cursor: default; }
   .bm { color: var(--accent); }
   .rowbtns button.on { color: var(--accent); border-color: var(--accent); }
+  .rowbtns button.on.good { color: var(--good); border-color: var(--good); }
   /* key coverage of the "mixed with" tag: a camelot grid, A (minor) over B (major) */
   #keys { flex-basis: 100%; display: grid; grid-template-columns: auto repeat(12, 1fr) auto;
           gap: 3px; align-items: stretch; }
@@ -113,6 +114,31 @@
     cursor: pointer; color: var(--dim);
   }
   .acitem.on { background: var(--accent); color: #10131a; font-weight: 600; }
+  /* good mixes marked live in reforce: a panel on the right */
+  #gm {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(620px, 100vw); z-index: 30;
+    background: var(--panel); border-left: 1px solid var(--line); box-shadow: -8px 0 24px #0008;
+    display: flex; flex-direction: column;
+  }
+  #gm header { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  #gm header b { font-size: 15px; }
+  #gm header .sub { color: var(--dim); font-size: 12px; flex: 1; }
+  #gm header button, #gmBtn {
+    background: var(--panel2); color: var(--fg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 9px; cursor: pointer;
+  }
+  #gmBody { overflow-y: auto; padding: 4px 14px 20px; }
+  #gmBody .day { color: var(--dim); font-size: 12px; font-weight: 600; margin: 14px 0 4px; }
+  .gmrow { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid #23262e; align-items: baseline; }
+  .gmrow .t { color: var(--dim); font-variant-numeric: tabular-nums; flex: none; width: 5.2em; white-space: nowrap; }
+  .gmrow .songs { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .gmrow .s { cursor: pointer; }
+  .gmrow .s:hover .nm { color: var(--accent); text-decoration: underline; }
+  .gmrow .s.unknown { color: var(--dim); cursor: default; }
+  .gmrow .s.unknown .nm { text-decoration: none; color: var(--dim); }
+  .gmrow .arrow { color: var(--dim); margin-right: 4px; }
+  .gmrow .meta { color: var(--dim); font-size: 12px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .gmrow .x { flex: none; color: var(--good); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -134,10 +160,12 @@
     <label class="tog"><input type="checkbox" id="k3">+2</label>
     <label class="tog"><input type="checkbox" id="k4">+4</label>
   </div>
+  <select id="list" title="a song list (the lists folder): only its songs, in its order (sort: list)"><option value="">— list —</option></select>
   <select id="tag"><option value="">— tag —</option></select>
   <label class="tog"><input type="checkbox" id="tagInvert">invert</label>
   <label class="tog"><input type="checkbox" id="vocal">vocal</label>
   <label class="tog"><input type="checkbox" id="good">good</label>
+  <label class="tog" title="not tagged good (no ★)"><input type="checkbox" id="notGood">not good</label>
   <label class="tog" title="has no genre tag"><input type="checkbox" id="needsGenre">needs genre</label>
   <div class="group" title="window for the recent-play count column">
     <span class="lbl">last</span>
@@ -161,8 +189,10 @@
     <option value="bpm">sort: bpm</option>
     <option value="camelot_num">sort: key</option>
     <option value="mixes">sort: mixes</option>
+    <option value="list_pos">sort: list</option>
     <option value="random">sort: random</option>
   </select>
+  <button id="gmBtn" title="good mixes you marked live in reforce (its ♥ Good mix button), newest first">♥ good mixes</button>
   <button id="nextMark" title="jump to the next bookmarked song in this list (set one with a row's ⚑)">⚑ next</button>
   <span id="count"></span>
   <div id="keys" hidden title="per key: songs with the 'mixed with' tag (big), songs in the list (small). Click keys to list only those."></div>
@@ -170,6 +200,7 @@
 
 <table>
   <thead><tr>
+    <th data-k="list_pos" class="num" id="listTh" hidden title="place in the list">#</th>
     <th data-k="bpm" class="num">BPM</th>
     <th data-k="camelot_num">Key</th>
     <th data-k="plays" class="num" title="plays, all time">▶</th>
@@ -183,16 +214,23 @@
   <tbody id="rows"></tbody>
 </table>
 <div class="hint" id="hint">loading…</div>
+<aside id="gm" hidden>
+  <header><b>♥ Good mixes</b><span class="sub" id="gmSub"></span><button id="gmClose" title="close (Esc)">Close</button></header>
+  <div id="gmBody"></div>
+</aside>
 
 <script>
 const $ = s => document.querySelector(s);
 let SONGS = [], KNOWN_TAGS = [], CAMELOT = {}, view = [], AMBIG = new Set(), TOTAL = 0;
 let BOOKMARK = "BOOKMARK";  // from the server
+let GOOD = "GOOD";          // from the server
 let selId = null;    // the row the last bookmark jump landed on (highlighted)
 let renderMax = 600; // rows drawn; a jump past it draws enough to reach its row
 let GENRE_TAGS = new Set();
 // "mixed with": {id: {n, with: [[name, n], ...]}} from the server, or null when off.
 let MIX = null, mixSeq = 0;
+// The chosen song list: {pos: Map(id -> [places, 1-based]), size, missing: [lines]}, or null.
+let LIST = null, listSeq = 0;
 const KEY_SEL = new Set();  // camelot keys picked in the key grid ("8A"); empty = all  // from the server (tags with the "genre" property)
 // Songs carrying these are retired: never listed. (Distinct from the server's
 // HIDDEN_TAG_VALUES, which is about which tags the menus offer.)
@@ -270,20 +308,23 @@ function compute() {
   const bpmStar = $("#bpmStar").checked;
   const keyNums = keyFilterNums();
   const tag = $("#tag").value, tagInvert = $("#tagInvert").checked;
-  const vocal = $("#vocal").checked, good = $("#good").checked;
+  const vocal = $("#vocal").checked, good = $("#good").checked, notGood = $("#notGood").checked;
   const needsGenre = $("#needsGenre").checked;
 
   TOTAL = SONGS.filter(s => !isRetired(s)).length;
   let mixMinN = parseInt($("#mixMinN").value, 10); if (isNaN(mixMinN)) mixMinN = 1;
   for (const s of SONGS) s.mixes = MIX && MIX[s.id] ? MIX[s.id].n : 0;
+  for (const s of SONGS) s.list_pos = LIST && LIST.pos.has(s.id) ? LIST.pos.get(s.id)[0] : null;
 
   const keyCands = {};  // per camelot key: songs passing every filter but the key grid
   view = SONGS.filter(s => {
     if (isRetired(s)) return false;
+    if (LIST && s.list_pos === null) return false;
     if (MIX && (!s.mixes || s.mixes < mixMinN)) return false;
     for (const t of terms) if (!s.name.toLowerCase().includes(t)) return false;
     if (vocal && !s.vocal) return false;
     if (good && !s.good) return false;
+    if (notGood && s.good) return false;
     if (!isNaN(bpm)) {
       let r = bpmRange + (s.vocal ? 10 : 0) + (bpmStar ? 10 : 0);
       if (!bpmMatch(bpm, r, s.bpm)) return false;
@@ -345,7 +386,15 @@ const enc = x => x.replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&l
 
 function render() {
   closeAC();  // the .addtag inputs are about to be replaced out from under it
-  $("#count").textContent = `${view.length} / ${TOTAL}`;
+  $("#listTh").hidden = !LIST;
+  if (LIST) {
+    const miss = LIST.missing.length;
+    $("#count").textContent = `${view.length} / ${LIST.size} in list` + (miss ? ` · ${miss} not found` : "");
+    $("#count").title = miss ? "not in the database:\n" + LIST.missing.join("\n") : "";
+  } else {
+    $("#count").textContent = `${view.length} / ${TOTAL}`;
+    $("#count").title = "";
+  }
   $("#hint").style.display = view.length ? "none" : "block";
   if (!view.length) { $("#rows").innerHTML = ""; $("#hint").textContent = "no matches"; return; }
   const marks = view.filter(s => s.tags.includes(BOOKMARK)).length;
@@ -354,7 +403,10 @@ function render() {
   const MAX = renderMax;
   const shown = view.slice(0, MAX);
   $("#rows").innerHTML = shown.map(s => `
-    <tr data-id="${enc(s.id)}"${s.id === selId ? ' class="sel"' : ""}>
+    <tr data-id="${enc(s.id)}"${s.id === selId ? ' class="sel"' : ""}>${
+      LIST ? `<td class="num mono"${LIST.pos.get(s.id).length > 1
+        ? ` title="also #${LIST.pos.get(s.id).slice(1).join(", #")}"` : ""}>${s.list_pos}${
+        LIST.pos.get(s.id).length > 1 ? "+" : ""}</td>` : ""}
       <td class="num mono">${s.bpm||""}</td>
       <td class="mono cam">${s.camelot || s.key || ""}</td>
       <td class="num mono">${s.plays||""}</td>
@@ -368,6 +420,8 @@ function render() {
         <input class="addtag" placeholder="+ tag" data-id="${enc(s.id)}">
       </div></td>
       <td class="rowbtns" style="white-space:nowrap">
+        <button data-act="good" data-id="${enc(s.id)}" class="good${
+          s.good ? " on" : ""}" title="good: tag ${enc(GOOD)} (★, the good filter)">★</button>
         <button data-act="bookmark" data-id="${enc(s.id)}"${
           s.tags.includes(BOOKMARK) ? ' class="on"' : ""} title="bookmark: a place to come back to (⚑ next in the top bar)">⚑</button>
         <button data-act="reveal" data-id="${enc(s.id)}" title="reveal sample in Finder">◎</button>
@@ -377,7 +431,7 @@ function render() {
       </td>
     </tr>`).join("");
   if (view.length > MAX) $("#rows").insertAdjacentHTML("beforeend",
-    `<tr><td colspan="9" class="hint">…and ${view.length - MAX} more (narrow your search)</td></tr>`);
+    `<tr><td colspan="${LIST ? 10 : 9}" class="hint">…and ${view.length - MAX} more (narrow your search)</td></tr>`);
 }
 
 // The "mixed with" tag's songs per key, live (tagging a song updates it), and
@@ -450,8 +504,41 @@ async function loadMix() {
   } catch (e) { alert("mixed with failed: " + e.message); }
 }
 
+// Ascending by default: names A-Z, a list from its first song.
+const ascending = k => k === "name" || k === "list_pos";
+
+// Load the chosen list's songs (read fresh from its file each time).
+async function loadList() {
+  const name = $("#list").value, seq = ++listSeq;
+  if (!name) {
+    LIST = null;
+    if (sortKey === "list_pos") setSort("recency");
+    compute(); return;
+  }
+  try {
+    const d = await api("/api/list", {name});
+    if (seq !== listSeq) return;  // another list was picked meanwhile
+    const pos = new Map();
+    d.ids.forEach((id, i) => { if (!pos.has(id)) pos.set(id, []); pos.get(id).push(i + 1); });
+    LIST = {pos, size: d.ids.length + d.missing.length, missing: d.missing};
+    setSort("list_pos");
+    compute();
+  } catch (e) { alert("list failed: " + e.message); }
+}
+
+// The list names, read again whenever the page regains focus (new files show up).
+async function refreshListNames() {
+  try {
+    const names = (await (await fetch("/api/lists")).json()).lists;
+    const cur = $("#list").value;
+    $("#list").innerHTML = `<option value="">— list —</option>` +
+      names.map(n => `<option value="${enc(n)}">${enc(n)}</option>`).join("");
+    $("#list").value = names.includes(cur) ? cur : "";
+  } catch (e) { /* keep the menu as it was */ }
+}
+
 function setSort(k) {
-  sortKey = k; sortDir = (k === "name") ? 1 : -1;
+  sortKey = k; sortDir = ascending(k) ? 1 : -1;
   $("#sort").value = k;
   document.querySelectorAll("thead th").forEach(h => h.classList.toggle("sorted", h.dataset.k === k));
 }
@@ -480,6 +567,11 @@ $("#rows").addEventListener("click", async e => {
     if (s) doTag(s.id, BOOKMARK, s.tags.includes(BOOKMARK) ? "remove" : "add");
     return;
   }
+  if (btn && btn.dataset.act === "good") {
+    const s = SONGS.find(s => s.id === btn.dataset.id);
+    if (s) doTag(s.id, GOOD, s.good ? "remove" : "add");
+    return;
+  }
   if (btn) {
     try {
       const res = await api("/api/" + btn.dataset.act, {id: btn.dataset.id});
@@ -501,6 +593,52 @@ $("#nextMark").addEventListener("click", () => {
   if (i >= renderMax) renderMax = i + 200;
   render();
   $(`#rows tr[data-id="${CSS.escape(selId)}"]`).scrollIntoView({block: "center"});
+});
+
+// ---- good mixes (reforce's ♥ Good mix button), read fresh each time the panel opens ----
+async function openGoodMixes() {
+  $("#gm").hidden = false;
+  const body = $("#gmBody");
+  body.innerHTML = `<div class="hint">loading…</div>`;
+  let d;
+  try { d = await (await fetch("/api/good_mixes")).json(); }
+  catch (e) { body.innerHTML = `<div class="hint">failed: ${enc(e.message)}</div>`; return; }
+  const n = d.mixes.length;
+  $("#gmSub").textContent = n ? `${n} mix${n === 1 ? "" : "es"} · click a song to find it` : "";
+  if (!n) {
+    body.innerHTML = `<div class="hint">None yet. Press ♥ Good mix in reforce's control panel while you play;<br>they are saved to ${enc(d.path)}</div>`;
+    return;
+  }
+  let day = "", html = "";
+  for (const m of d.mixes) {
+    const at = new Date(m.epoch * 1000);
+    const dayText = at.toLocaleDateString([], {weekday: "short", year: "numeric", month: "short", day: "numeric"});
+    if (dayText !== day) { day = dayText; html += `<div class="day">${enc(dayText)}</div>`; }
+    const songs = m.songs.map((s, i) => {
+      const meta = [s.bpm ? Math.round(s.bpm) : "", s.camelot].filter(Boolean).join(" · ");
+      const cls = s.id ? "s" : "s unknown";
+      const tip = s.id ? "find it in the list" : "not found in the database (renamed since?)";
+      return `<div class="${cls}" data-id="${s.id ? enc(s.id) : ""}" data-name="${enc(s.name)}" title="${tip}">` +
+        `<span class="arrow">${i ? "→" : ""}</span><span class="nm">${enc(s.name)}</span>` +
+        `${meta ? `<span class="meta">${enc(meta)}</span>` : ""}${s.id ? "" : `<span class="meta">?</span>`}</div>`;
+    }).join("");
+    const times = m.times > 1 ? `<span class="x" title="this pair marked ${m.times} times in all">×${m.times}</span>` : "";
+    html += `<div class="gmrow"><span class="t">${enc(at.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}))}</span>` +
+      `<div class="songs">${songs}</div>${times}</div>`;
+  }
+  body.innerHTML = html;
+}
+$("#gmBtn").addEventListener("click", () => $("#gm").hidden ? openGoodMixes() : ($("#gm").hidden = true));
+$("#gmClose").addEventListener("click", () => { $("#gm").hidden = true; });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#gm").hidden) $("#gm").hidden = true; });
+// A song: search for it (the panel stays open, so the next one is a click away).
+$("#gmBody").addEventListener("click", e => {
+  const s = e.target.closest(".s");
+  if (!s || !s.dataset.id) return;
+  $("#search").value = s.dataset.name;
+  compute();
+  const row = $(`#rows tr[data-id="${CSS.escape(s.dataset.id)}"]`);
+  if (row) { selId = s.dataset.id; render(); $(`#rows tr[data-id="${CSS.escape(selId)}"]`).scrollIntoView({block: "center"}); }
 });
 
 // ---- tag autocomplete ----
@@ -611,14 +749,16 @@ function refreshTagLists() {
 // header sort
 document.querySelectorAll("thead th[data-k]").forEach(th => th.addEventListener("click", () => {
   const k = th.dataset.k;
-  if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = (k === "name") ? 1 : -1; }
-  $("#sort").value = ["name","recency","plays","plays_recent","bpm","camelot_num","mixes","random"].includes(k) ? k : "name";
+  if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = ascending(k) ? 1 : -1; }
+  $("#sort").value = ["name","recency","plays","plays_recent","bpm","camelot_num","mixes","list_pos","random"].includes(k) ? k : "name";
   document.querySelectorAll("thead th").forEach(h => h.classList.toggle("sorted", h === th));
   compute();
 }));
 $("#sort").addEventListener("change", () => { setSort($("#sort").value); compute(); });
 
 $("#mixTag").addEventListener("change", loadMix);
+$("#list").addEventListener("change", loadList);
+window.addEventListener("focus", refreshListNames);  // back from making a new list file
 $("#mixRefresh").addEventListener("click", loadMix);
 let mixTimer = null;  // typing "10" asks once, not for "1" and then "10"
 ["#mixApart","#mixMinutes","#mixYears"].forEach(s => $(s).addEventListener("input", () => {
@@ -633,15 +773,21 @@ $("#search").addEventListener("keydown", e => {
     e.preventDefault(); $("#search").value = ""; compute();
   }
 });
-["#bpmStar","#keyStar","#k1","#k2","#k3","#k4","#tag","#tagInvert","#vocal","#good","#needsGenre"]
+// good and not good together would show nothing: checking one clears the other
+// (added before the compute listeners, so it runs first)
+$("#good").addEventListener("change", () => { if ($("#good").checked) $("#notGood").checked = false; });
+$("#notGood").addEventListener("change", () => { if ($("#notGood").checked) $("#good").checked = false; });
+["#bpmStar","#keyStar","#k1","#k2","#k3","#k4","#tag","#tagInvert","#vocal","#good","#notGood","#needsGenre"]
   .forEach(s => $(s).addEventListener("change", compute));
 
 async function init() {
   const d = await (await fetch("/api/data")).json();
   SONGS = d.songs; KNOWN_TAGS = d.known_tags; CAMELOT = d.camelot_dict; GENRE_TAGS = new Set(d.genre_tags);
+  GOOD = d.good_tag || GOOD;
   BOOKMARK = d.bookmark_tag || BOOKMARK;  // a server started before the field: the same name
   computeAmbiguous();
   refreshTagLists();
+  refreshListNames();
   $("#sort").value = sortKey;  // in case the browser restored a stale selection
   document.querySelectorAll("thead th").forEach(h =>
     h.classList.toggle("sorted", h.dataset.k === sortKey));

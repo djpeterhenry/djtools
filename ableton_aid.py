@@ -20,6 +20,7 @@ from unidecode import unidecode
 
 import config
 from db_types import ClipInfo, DbDict, Record, WarpMarker
+from names import strip_copy_suffix
 from tag import Tag, find_tag
 from timing import timing
 
@@ -1042,23 +1043,91 @@ def get_filename_unidecode_matching(artist: str, track: str, db_dict: DbDict) ->
     return None
 
 
-def get_list_from_file(filename: str, db_dict: DbDict) -> list[tuple[str, str | None]]:
-    """(line, database file or None) for each line of a song list.
+# A song name that says it is a vocal version (Acapella, Demucs Vocal, Vox, Acca, Frankeepella).
+VOCAL_WORDS = re.compile(r"acap|vocal|\bvox\b|acca|pella", re.IGNORECASE)
+
+# Next to database.json: "list line => song name" for list lines that name a
+# song differently from its file. # starts a comment.
+LIST_ALIASES = "list_aliases.txt"
+
+
+def read_list_aliases(path: str = LIST_ALIASES) -> dict[str, str]:
+    """list line -> song name, from the aliases file; none when it is missing."""
+    if not os.path.isfile(path):
+        return {}
+    aliases = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#")[0].strip()
+            if "=>" in line:
+                key, value = (part.strip() for part in line.split("=>", 1))
+                if key and value:
+                    aliases[key] = value
+    return aliases
+
+
+class SongMatcher:
+    """Finds the database file a song list line names.
+
+    In order: the exact name (with or without .als/.alc); an alias from
+    list_aliases.txt; a file whose name only adds a copy marker (see
+    names.strip_copy_suffix). That last one needs exactly one such file, and a file tagged
+    vocal only matches a line that itself names a vocal version, so a list line
+    for the main mix never lands on an acapella."""
+
+    def __init__(self, db_dict: Mapping[str, Any], aliases: Mapping[str, str] | None = None) -> None:
+        self.db_dict = db_dict
+        self.aliases = read_list_aliases() if aliases is None else aliases
+        self.by_clean_name: dict[str, list[str]] = defaultdict(list)
+        for f in db_dict:
+            name = os.path.splitext(f)[0] if is_ableton_file(f) else f
+            clean = strip_copy_suffix(name)
+            if clean != name:
+                self.by_clean_name[clean].append(f)
+
+    def match(self, song: str) -> str | None:
+        filename = get_song_in_db(song, self.db_dict)[1]
+        if filename is not None:
+            return filename
+        if song in self.aliases:
+            return get_song_in_db(self.aliases[song], self.db_dict)[1]
+        candidates = self.by_clean_name.get(song, [])
+        if len(candidates) != 1:
+            return None
+        record = self.db_dict[candidates[0]]
+        tags = record.get("tags", []) if isinstance(record, dict) else []
+        if Tag.VOCAL_TAG.value in tags and not VOCAL_WORDS.search(song):
+            return None
+        return candidates[0]
+
+    def list_name(self, filename: str) -> str:
+        """How a list names this file: without copy markers when that still finds it."""
+        name = os.path.splitext(filename)[0]
+        clean = strip_copy_suffix(name)
+        return clean if clean != name and self.match(clean) == filename else name
+
+
+TIMESTAMP_PREFIX = re.compile(r"(\[[\d:]+\] )(.*)")
+
+
+def get_list_from_file(
+    filename: str, db_dict: DbDict, matcher: SongMatcher | None = None
+) -> list[tuple[str, str | None]]:
+    """(line, database file or None) for each line of a song list (see SongMatcher).
 
     A missing list file is an empty list."""
     if not os.path.isfile(filename):
         return []
-    p_timestamp = re.compile(r"\[[\d:]+\] (.*)")
+    matcher = matcher or SongMatcher(db_dict)
     with open(filename, encoding="utf-8") as f:
         song_list = [song.strip() for song in f.readlines()]
-        display_and_file = []
-        for s in song_list:
-            m_timestamp = p_timestamp.match(s)
-            if m_timestamp:
-                s = m_timestamp.group(1)
-            t = get_song_in_db(s, db_dict)
-            display_and_file.append(t)
-        return display_and_file
+    display_and_file = []
+    for s in song_list:
+        m_timestamp = TIMESTAMP_PREFIX.match(s)
+        if m_timestamp:
+            s = m_timestamp.group(2)
+        display_and_file.append((s, matcher.match(s)))
+    return display_and_file
 
 
 def strip_title_tags(title: str) -> str:

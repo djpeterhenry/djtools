@@ -50,11 +50,11 @@ rekordbox's database location).
 two forks: [libkeyfinder](https://github.com/djpeterhenry/libkeyfinder) (the
 library, unchanged from mixxxdj's) and
 [keyfinder-cli](https://github.com/djpeterhenry/keyfinder-cli), branch
-`peter-fixes` (its Makefile finds Homebrew's headers and libraries and sets an
-rpath to `/usr/local/lib`). Both install into `/usr/local`:
+`peter-fixes` (upstream's CMake build, plus an rpath to `/usr/local/lib` so the
+installed tool finds libkeyfinder, and tests). Both install into `/usr/local`:
 
 ```sh
-brew install cmake ffmpeg fftw
+brew install cmake pkgconf ffmpeg fftw
 git clone https://github.com/djpeterhenry/libkeyfinder ~/github/libkeyfinder
 cd ~/github/libkeyfinder
 cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr/local -DBUILD_TESTING=OFF
@@ -63,16 +63,18 @@ sudo cmake --install build
 
 git clone -b peter-fixes https://github.com/djpeterhenry/keyfinder-cli ~/github/keyfinder-cli
 cd ~/github/keyfinder-cli
-make
-sudo make install
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr/local
+cmake --build build
+ctest --test-dir build --output-on-failure
+sudo cmake --install build
 ```
 
 `keyfinder-cli` links against Homebrew's ffmpeg libraries by version
 (`libavcodec.61` and so on), so a `brew upgrade` that moves ffmpeg to a new
-major version breaks it: rebuild it then (`make clean && make && sudo make
-install`). `test_get_key_from_keyfinder_cli_real` in `tests/test_records.py`
-runs the installed tool on a generated A minor chord and catches this; it is
-skipped when `keyfinder-cli` or `ffmpeg` isn't installed.
+major version breaks it: rebuild it then (`rm -rf build`, then the
+`keyfinder-cli` steps above). `test_get_key_from_keyfinder_cli_real` in
+`tests/test_records.py` runs the installed tool on a generated A minor chord
+and catches this; it is skipped when `keyfinder-cli` or `ffmpeg` isn't installed.
 
 ## Getting started
 
@@ -147,6 +149,24 @@ The table's order is the order of the marks, the playlists and the tag menus.
 Without a `[tags]` table, common genres and the built-in tags are used (`DEFAULT_TAGS`
 in `tag.py`); with one, it is the whole list. Tags the code acts on (`GOOD`,
 `vocal`, `x`, `SS`, ...) do that either way. See `config.py` and `tag.py` for details.
+
+### Song lists
+
+A song list is a text file in `lists_folder`, one song per line as `Artist - Title`
+(the song's file name without `.als`/`.alc`); an optional `[01:56:19] ` time prefix
+is ignored. A line finds its song by:
+
+1. the exact name;
+2. `list_aliases.txt` next to `database.json`, lines of `list line => song name`
+   (`#` starts a comment), for a line that names a song differently from its file;
+3. the one file whose name only adds a copy marker: `(2)`, `v4`, `(als)`,
+   `(Freeze)`, `(rekordbox)`, or a bare number right after `)` (`...Remix) 2`).
+   Two such files match neither, and a file tagged `vocal` only matches a line
+   that names a vocal version (Acapella, Vocal, Vox, Acca, ...pella).
+
+So a list can keep clean names and still export the right tracks. `test-lists`
+prints the lines that match nothing; `fix-lists [WORDS]` goes through them and
+offers the closest songs, by clean name (only lists whose name has every WORD).
 
 `history_server.py` listens on all network interfaces, so its message and
 suppress pages work from a phone on the same network. Anyone on that network can

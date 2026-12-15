@@ -3,13 +3,13 @@
 
 import json
 import logging
-import re
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
 from pyrekordbox import Rekordbox6Database
 
+import names
 from server_util import kill_existing_server
 
 # We know Rekordbox is running; we only read, never commit, so this is safe.
@@ -56,11 +56,8 @@ def process_title(raw_title: str) -> tuple[str, bool, str]:
     title = raw_title
     if TAG_SEPARATOR in title:
         title = title[: title.index(TAG_SEPARATOR)].strip()
-    # Remove parenthesised blocks starting with "original" or "extended", and "(als)"
-    title = re.sub(r"\s*\((?:(?:original|extended)\b[^)]*|als)\)", "", title, flags=re.IGNORECASE).strip()
-    # Remove trailing "fixed" or a trailing single digit (e.g. "2"); longer numbers are part of the title ("Tay Do 22")
-    title = re.sub(r"\s+(?:fixed|\d)$", "", title, flags=re.IGNORECASE).strip()
-    vocal_title = (title.split("(")[0].strip() or title) + " (Vocal)" if is_vocal else ""
+    title = names.display_title(title)
+    vocal_title = names.vocal_title(title) if is_vocal else ""
     return title, is_vocal, vocal_title
 
 

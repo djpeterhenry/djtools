@@ -506,3 +506,80 @@ def test_mixed_with(write_db, capsys):
     actions.mixed_with("GIG", min_mixes=2)
     out = [x for x in capsys.readouterr().out.splitlines() if not x.startswith("func:")]
     assert out[1:] == ["    2  Often.alc"]
+
+
+# ----------------------------------------------------------------- fix-lists
+
+
+def _lists(tmp_path, monkeypatch, **lists):
+    for f in aa.read_db_file():  # the songs' files exist (cwd is the songs folder)
+        open(f, "w").close()
+    folder = tmp_path / "lists"
+    folder.mkdir()
+    for name, text in lists.items():
+        (folder / f"{name}.txt").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(aa, "LISTS_FOLDER", str(folder))
+    return folder
+
+
+def test_fix_lists_renames_and_remembers(tmp_path, write_db, monkeypatch, capsys):
+    write_db({"A - Song (Extended Mix).als": make_record(), "B - Other.alc": make_record()})
+    folder = _lists(
+        tmp_path,
+        monkeypatch,
+        one="A - Song (Extended Mix) (2)\nB - Other\n",
+        two="[01:56:19] A - Song (Extended Mix) (2)\n",
+    )
+    prompts = _answers(monkeypatch, "0")  # asked once, the answer reused for list two
+    actions.fix_lists()
+    assert len(prompts) == 1
+    assert (folder / "one.txt").read_text() == "A - Song (Extended Mix)\nB - Other\n"
+    assert (folder / "two.txt").read_text() == "[01:56:19] A - Song (Extended Mix)\n"
+    assert "Changed 2 lines in 2 lists; 0 songs left unmatched." in capsys.readouterr().out
+
+
+def test_fix_lists_skip_and_stop(tmp_path, write_db, monkeypatch, capsys):
+    write_db({"A - Song.als": make_record(), "C - Tune.als": make_record()})
+    folder = _lists(tmp_path, monkeypatch, one="A - Song 2\nNothing Like It At All\n", two="C - Tune 2\n")
+    _answers(monkeypatch, "", "q")  # skip the first, stop at the second list
+    actions.fix_lists()
+    assert (folder / "one.txt").read_text() == "A - Song 2\nNothing Like It At All\n"
+    assert (folder / "two.txt").read_text() == "C - Tune 2\n"
+
+
+def test_fix_lists_offers_only_existing_files(tmp_path, write_db, monkeypatch):
+    write_db({"A - Song.als": make_record()})
+    folder = _lists(tmp_path, monkeypatch, one="A - Song 2\n")
+    write_db({"A - Song.als": make_record(), "A - Song (2).als": make_record()})  # file missing
+    prompts = _answers(monkeypatch, "1")  # only one choice, so 1 is asked again
+    with pytest.raises(StopIteration):
+        actions.fix_lists()
+    assert len(prompts) == 2
+    assert (folder / "one.txt").read_text() == "A - Song 2\n"
+
+
+def test_fix_lists_keeps_crlf(tmp_path, write_db, monkeypatch):
+    write_db({"A - Song.als": make_record(), "B - Other.als": make_record()})
+    folder = _lists(tmp_path, monkeypatch)
+    (folder / "one.txt").write_bytes(b"B - Other\r\nA - Song 2\r\n")
+    _answers(monkeypatch, "0")
+    actions.fix_lists()
+    assert (folder / "one.txt").read_bytes() == b"B - Other\r\nA - Song\r\n"
+
+
+def test_fix_lists_name_filter(tmp_path, write_db, monkeypatch):
+    write_db({"A - Song.als": make_record()})
+    folder = _lists(tmp_path, monkeypatch, keep="A - Song 2\n", fix="A - Song 2\n")
+    _answers(monkeypatch, "0")
+    actions.fix_lists("FIX")
+    assert (folder / "keep.txt").read_text() == "A - Song 2\n"
+    assert (folder / "fix.txt").read_text() == "A - Song\n"
+
+
+def test_fix_lists_offers_the_clean_name(tmp_path, write_db, monkeypatch, capsys):
+    write_db({"A - Song (Remix) 2.als": make_record()})
+    folder = _lists(tmp_path, monkeypatch, one="A - Song (Remixx)\n")
+    _answers(monkeypatch, "0")
+    actions.fix_lists()
+    assert "0: A - Song (Remix)  (file: A - Song (Remix) 2)" in capsys.readouterr().out
+    assert (folder / "one.txt").read_text() == "A - Song (Remix)\n"

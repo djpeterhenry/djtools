@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 import ableton_aid as aa
 import config
+import good_mixes
 import mixes
 from db_types import DbDict, Record
 from server_util import kill_existing_server
@@ -135,6 +136,7 @@ def get_data() -> dict[str, Any]:
         "known_tags": known_tags(),
         "genre_tags": REKORDBOX_GENRE_TAGS,
         "bookmark_tag": Tag.BOOKMARK.value,
+        "good_tag": Tag.GOOD_TAG.value,
         "camelot_dict": aa.camelot_dict,
     }
 
@@ -192,6 +194,63 @@ def mixed(q: MixQuery) -> dict[str, Any]:
             for f, c in found.items()
         },
     }
+
+
+@app.get("/api/good_mixes")
+def get_good_mixes() -> dict[str, Any]:
+    """The good mixes marked live in reforce (its "♥ Good mix" button), newest first,
+    read fresh from the file; each song matched to the db when it can be."""
+    good = good_mixes.match_songs(good_mixes.read_good_mixes(good_mixes.DEFAULT_PATH), state.db_dict)
+    pairs = good_mixes.good_pairs(good)
+
+    def song(s: good_mixes.MixSong) -> dict[str, Any]:
+        record = state.db_dict.get(s.filename) if s.filename else None
+        return {
+            "id": s.filename,
+            "name": s.label(),
+            "bpm": record.get("bpm", 0) if record else 0,
+            "camelot": (aa.get_camelot_key(record.get("key", "") or "") or "") if record else "",
+            "position": s.position,
+            "faded": s.level <= 0,
+        }
+
+    def times(m: good_mixes.GoodMix) -> int:
+        names = sorted(set(m.filenames()))
+        return max((pairs[(a, b)] for i, a in enumerate(names) for b in names[i + 1 :]), default=1)
+
+    return {
+        "path": good_mixes.DEFAULT_PATH,
+        "mixes": [
+            {"id": m.id, "at": m.at, "epoch": m.epoch, "times": times(m), "songs": [song(s) for s in m.songs]}
+            for m in reversed(good)
+        ],
+    }
+
+
+@app.get("/api/lists")
+def lists() -> dict[str, Any]:
+    """The song lists in the lists_folder setting, by name (read fresh, so new files show)."""
+    names = aa.get_list_name_to_file(aa.LISTS_FOLDER)
+    return {"lists": sorted(names, key=str.lower)}
+
+
+class ListRef(BaseModel):
+    name: str
+
+
+@app.post("/api/list")
+def song_list(ref: ListRef) -> dict[str, Any]:
+    """One list's songs in its order (a song twice: both places), and the lines not in the db."""
+    path = aa.get_list_name_to_file(aa.LISTS_FOLDER).get(ref.name)
+    if path is None:
+        raise HTTPException(status_code=404, detail="unknown list")
+    ids, missing = [], []
+    for line, filename in aa.get_list_from_file(path, state.db_dict):
+        if filename:
+            ids.append(filename)
+        elif line:
+            missing.append(line)
+    return {"ids": ids, "missing": missing}
 
 
 class SongRef(BaseModel):
